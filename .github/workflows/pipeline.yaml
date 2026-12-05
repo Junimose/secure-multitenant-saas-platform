@@ -1,0 +1,72 @@
+name: TenantGuard CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - run: pip install -r app/requirements.txt -r app/requirements.test.txt
+    - run: python -m pytest --cov=app
+
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - run: pip install semgrep
+    - run: semgrep scan --config p/python --config p/owasp-top-ten --metrics=off --error app
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: gitleaks/gitleaks-action@v2
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  scan-and-build:
+    runs-on: ubuntu-latest
+    needs: [ test ]
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build image
+      run: docker build -f k8s/Dockerfile -t tenantguard:ci .
+    - name: Install Trivy
+      run: |
+        curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+    - name: Trivy image scan
+      run: trivy image --config policies/trivy.yaml --skip-version-check tenantguard:ci
+    - name: Trivy config scan
+      run: trivy config k8s --ignorefile .trivyignore --skip-version-check --exit-code 1 --severity HIGH,CRITICAL
+
+  dast:
+    runs-on: ubuntu-latest
+    needs: [ scan-and-build ]
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build and start the app
+      run: |
+        docker build -f k8s/Dockerfile -t tenantguard:ci .
+        docker run -d --name app -p 8000:8000 tenantguard:ci
+        sleep 10
+    - name: ZAP baseline scan (report only)
+      uses: zaproxy/action-baseline@v0.12.0
+      with:
+        target: "http://localhost:8000"
+        fail_action: false
