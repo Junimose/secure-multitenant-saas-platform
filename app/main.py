@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import ipaddress
 import os
 import secrets
 import socket
@@ -252,11 +253,58 @@ def enforce_namespace_boundary(
     return TENANT_NAMESPACE
 
 
+# ---------------------------------------------------------------------------
+# SSRF Protection: only public http/https targets, every redirect hop re-checked
+# ---------------------------------------------------------------------------
+MAX_REDIRECTS = 3
+
+
+def is_blocked_ip(ip_str: str) -> bool:
+    ip = ipaddress.ip_address(ip_str)
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def assert_public_url(url: str) -> None:
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if parsed.scheme not in ("http", "https") or not host:
+        raise ValueError("Only http/https URLs are allowed")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    for info in socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP):
+        if is_blocked_ip(info[4][0].split("%")[0]):
+            raise ValueError("Target resolves to a non-public address")
+
+
+async def fetch_with_checked_redirects(client: httpx.AsyncClient, url: str):
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        await asyncio.to_thread(assert_public_url, current)
+        resp = await client.get(current)
+        if resp.is_redirect and "location" in resp.headers:
+            current = str(httpx.URL(current).join(resp.headers["location"]))
+            continue
+        return resp
+    raise ValueError("Too many redirects")
+
+
 def inspect_tls(target_url: str) -> tuple[Optional[int], Optional[str]]:
     parsed = urlparse(target_url)
     if parsed.scheme != "https" or not parsed.hostname:
         return None, None
     port = parsed.port or 443
+    try:
+        assert_public_url(target_url)
+    except Exception:
+        return None, None
     context = ssl.create_default_context()
     try:
         with socket.create_connection((parsed.hostname, port), timeout=3.0) as sock:
@@ -332,9 +380,9 @@ async def execute_probe(monitor_id: int):
 
             try:
                 async with httpx.AsyncClient(
-                    timeout=float(monitor.timeout_sec), follow_redirects=True
+                    timeout=float(monitor.timeout_sec), follow_redirects=False
                 ) as client:
-                    resp = await client.get(monitor.url)
+                    resp = await fetch_with_checked_redirects(client, monitor.url)
                     status_code = resp.status_code
                     resp_headers = dict(resp.headers)
                     if 200 <= resp.status_code < 400:
@@ -442,10 +490,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app = FastAPI(
-    title=f"SecPulse ({TENANT_NAMESPACE})",
-    lifespan=lifespan,
-)
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
@@ -455,6 +499,7 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
 
 @app.get("/healthz")
 def healthz():
@@ -640,7 +685,7 @@ def get_audit_logs(
 
 
 # ---------------------------------------------------------------------------
-# Namespace-Isolated Dashboard UI
+# Namespace-Isolated Dashboard UI (unfinished placeholder, not served yet)
 # ---------------------------------------------------------------------------
 DASHBOARD_HTML = f"""<!DOCTYPE html>
 <html lang="en">
@@ -655,7 +700,7 @@ DASHBOARD_HTML = f"""<!DOCTYPE html>
     .wrap {{ max-width: 1120px; margin: 0 auto; }}
     header {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }}
     .ns-pill {{ background: #083344; color: var(--accent); border: 1px solid var(--accent); padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }}
-    .grid {{ display: grid; grid-template-columns: 1 repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }}
+    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }}
   </style>
 </head>
 <body></body>
