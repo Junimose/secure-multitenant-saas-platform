@@ -1,0 +1,198 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tenant-namespace-naming
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+  - name: require-tenant-prefix
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    validate:
+      message: "Tenant namespaces must be named tenant-<name>."
+      pattern:
+        metadata:
+          name: "tenant-?*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tenant-isolation-generate
+spec:
+  rules:
+  - name: add-pod-security-labels
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            pod-security.kubernetes.io/enforce: baseline
+            pod-security.kubernetes.io/warn: restricted
+
+  - name: generate-resourcequota
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    generate:
+      apiVersion: v1
+      kind: ResourceQuota
+      name: tenant-quota
+      namespace: "{{request.object.metadata.name}}"
+      synchronize: true
+      data:
+        spec:
+          hard:
+            pods: "10"
+            services: "5"
+            persistentvolumeclaims: "2"
+            requests.cpu: "2"
+            requests.memory: 2Gi
+            limits.cpu: "4"
+            limits.memory: 4Gi
+
+  - name: generate-limitrange
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    generate:
+      apiVersion: v1
+      kind: LimitRange
+      name: tenant-limits
+      namespace: "{{request.object.metadata.name}}"
+      synchronize: true
+      data:
+        spec:
+          limits:
+          - type: Container
+            defaultRequest:
+              cpu: 100m
+              memory: 128Mi
+            default:
+              cpu: 500m
+              memory: 512Mi
+            max:
+              cpu: "1"
+              memory: 1Gi
+
+  - name: generate-default-deny
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    generate:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      name: default-deny-all
+      namespace: "{{request.object.metadata.name}}"
+      synchronize: true
+      data:
+        spec:
+          podSelector: {}
+          policyTypes: [ Ingress, Egress ]
+
+  - name: generate-allow-same-namespace
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    generate:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      name: allow-same-namespace
+      namespace: "{{request.object.metadata.name}}"
+      synchronize: true
+      data:
+        spec:
+          podSelector: {}
+          policyTypes: [ Ingress, Egress ]
+          ingress:
+          - from:
+            - podSelector: {}
+          egress:
+          - to:
+            - podSelector: {}
+
+  - name: generate-allow-dns
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    generate:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      name: allow-dns-egress
+      namespace: "{{request.object.metadata.name}}"
+      synchronize: true
+      data:
+        spec:
+          podSelector: {}
+          policyTypes: [ Egress ]
+          egress:
+          - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+            ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+
+  - name: generate-allow-internet-egress
+    match:
+      any:
+      - resources:
+          kinds: [ Namespace ]
+          selector:
+            matchLabels:
+              tenantguard.io/managed: "true"
+    generate:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      name: allow-internet-egress
+      namespace: "{{request.object.metadata.name}}"
+      synchronize: true
+      data:
+        spec:
+          podSelector:
+            matchLabels:
+              app: tenantguard-api
+          policyTypes: [ Egress ]
+          egress:
+          - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except:
+                - 10.0.0.0/8
+                - 172.16.0.0/12
+                - 192.168.0.0/16
+                - 169.254.0.0/16

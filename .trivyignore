@@ -1,0 +1,5 @@
+# Trivy checks each file alone. Kyverno generates a LimitRange and ResourceQuota in every tenant namespace.
+KSV-0039
+KSV-0040
+# deployment.yaml is namespace-neutral on purpose; the namespace is set with -n at deploy time.
+KSV-0110

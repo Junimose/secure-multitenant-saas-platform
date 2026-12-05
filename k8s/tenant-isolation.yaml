@@ -1,0 +1,135 @@
+# ---------------------------------------------------------------
+# Namespace: labels enable Pod Security Standards
+# enforce=baseline blocks dangerous pods (privileged, hostPath...)
+# warn=restricted only prints warnings, so nothing breaks yet
+# ---------------------------------------------------------------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenantguard
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+---
+# ---------------------------------------------------------------
+# ResourceQuota: hard ceiling for everything in this namespace
+# ---------------------------------------------------------------
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: tenantguard
+spec:
+  hard:
+    pods: "10"
+    services: "5"
+    persistentvolumeclaims: "2"
+    requests.cpu: "2"
+    requests.memory: 2Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
+---
+# ---------------------------------------------------------------
+# LimitRange: defaults for containers that declare no resources
+# (your deployment.yaml has none, so these get injected)
+# ---------------------------------------------------------------
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-limits
+  namespace: tenantguard
+spec:
+  limits:
+  - type: Container
+    defaultRequest:
+      cpu: 100m
+      memory: 128Mi
+    default:
+      cpu: 500m
+      memory: 512Mi
+    max:
+      cpu: "1"
+      memory: 1Gi
+---
+# ---------------------------------------------------------------
+# NetworkPolicy 1: deny all ingress and egress by default
+# ---------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: tenantguard
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+# ---------------------------------------------------------------
+# NetworkPolicy 2: pods in this namespace may talk to each other
+# ---------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  namespace: tenantguard
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: {}
+  egress:
+  - to:
+    - podSelector: {}
+---
+# ---------------------------------------------------------------
+# NetworkPolicy 3: allow DNS lookups to CoreDNS in kube-system
+# ---------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: tenantguard
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+---
+# ---------------------------------------------------------------
+# NetworkPolicy 4: the API may probe the public internet, but NOT
+# private ranges or the cloud metadata address (169.254.169.254).
+# Stops a tenant using a monitor URL to attack the cluster (SSRF).
+# ---------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-internet-egress
+  namespace: tenantguard
+spec:
+  podSelector:
+    matchLabels:
+      app: tenantguard-api
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
