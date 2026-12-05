@@ -58,6 +58,9 @@ jobs:
   dast:
     runs-on: ubuntu-latest
     needs: [ scan-and-build ]
+    permissions:
+      contents: read
+      issues: write
     steps:
     - uses: actions/checkout@v4
     - name: Build and start the app
@@ -65,8 +68,9 @@ jobs:
         docker build -f k8s/Dockerfile -t tenantguard:ci .
         docker run -d --name app -p 8000:8000 tenantguard:ci
         sleep 10
-    - name: ZAP baseline scan (report only)
-      uses: zaproxy/action-baseline@v0.12.0
+    - name: ZAP API scan (report only)
+      uses: zaproxy/action-api-scan@v0.9.0
       with:
-        target: "http://localhost:8000"
+        target: "http://localhost:8000/openapi.json"
+        format: openapi
         fail_action: false
