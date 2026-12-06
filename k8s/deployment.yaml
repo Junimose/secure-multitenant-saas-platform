@@ -4,6 +4,8 @@ metadata:
   name: tenantguard-api
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: tenantguard-api
@@ -64,6 +66,7 @@ spec:
           mountPath: /tmp
       volumes:
       - name: data
-        emptyDir: {}
+        persistentVolumeClaim:
+          claimName: tenantguard-data
       - name: tmp
         emptyDir: {}
