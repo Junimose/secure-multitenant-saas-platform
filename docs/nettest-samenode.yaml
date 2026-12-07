@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nettest-samenode
+  namespace: tenant-acme
+spec:
+  nodeName: ip-10-0-11-219.eu-west-1.compute.internal
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: nettest
+    image: busybox:1.36
+    command: [ "wget", "-qO-", "-T", "3", "http://10.0.11.45:8000/healthz" ]
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ "ALL" ]
