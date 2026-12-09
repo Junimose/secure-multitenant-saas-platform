@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: tenant-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+  - name: tenant.rules
+    rules:
+    - alert: TenantPodNotReady
+      expr: kube_deployment_status_replicas_available{namespace=~"tenant-.*"} == 0
+      for: 1m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Deployment {{ $labels.deployment }} in {{ $labels.namespace }} has no available replicas"

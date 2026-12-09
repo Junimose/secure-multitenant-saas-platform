@@ -1,0 +1,18 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenant-globex
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Junimose/secure-multitenant-saas-platform.git
+    targetRevision: main
+    path: gitops/tenant-globex
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tenant-globex
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
