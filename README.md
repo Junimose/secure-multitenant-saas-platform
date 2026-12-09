@@ -136,5 +136,5 @@ The dashboard in app/main.py is an unfinished placeholder and is not served.
 The application has no /metrics endpoint or rate limiting yet, so tenant-level abuse detection is not built.
 The defenses are layered and reduce risk, but they do not guarantee 100% security.
 
-Author
+Author:
 Ettah Moses, Cloud and DevOps engineer, Calabar, Nigeria. GitHub | LinkedIn | ettahmoses2@gmail.com
