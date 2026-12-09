@@ -9,4 +9,5 @@ htmlcov/
 *.tfstate.*
 tfplan
 *.tfplan
-crash.logk8s-backup/*secrets*
+crash.log
+k8s-backup/*secrets*
